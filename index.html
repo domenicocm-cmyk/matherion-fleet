@@ -1279,7 +1279,7 @@ function nextQuadro(inizio){
 const mezzoBy=t=>S.mezzi.find(m=>m.targa===t);
 function rentalAt(targa,from,to,exceptId){return S.rows.find(r=>r.id!==exceptId&&r.targa===targa&&r.inizio&&r.fine&&from<=r.fine&&to>=r.inizio);}
 // mezzo in uso interno: utilizzatore = società titolare (es. Fast Rent) oppure assegnato a un dipendente
-const APP_VERSION='2026.10.59';
+const APP_VERSION='2026.10.61';
 function normSoc(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ')
   .replace(/\b(s ?r ?l ?s?|s ?p ?a|s ?a ?s|s ?n ?c|s ?a ?p ?a|srls|spa|sas|snc|unipersonale|societa|soc)\b/g,' ').replace(/\s+/g,' ').trim();}
 function titolariNorm(){return (S.soc||[]).filter(x=>x.titolare==='Sì').map(x=>normSoc(x.ragione)).filter(Boolean);}
@@ -6333,8 +6333,8 @@ function renderDisp(){
     selActions:[{l:'Assegna centro di costo…',fn:l=>cdcMassAssegna(l,'disp')}],
     rowActions:[{l:'Blocca',show:r=>r.stato==='Attivo',fn:async r=>{if(await confirmBox('Segnare come bloccato?',`${esc(r.tipo)} ${esc(r.numero)}: ricordati di richiedere il blocco anche al fornitore.`,'Segna bloccato',true)){r.stato='Bloccato';markDirty();renderDisp();}}}],
   });
-  else if(tab==='m')genericList('mov',{title,tabsHtml:tabs,newLabel:'Nuovo movimento',searchPh:'Numero carta o Telepass, targa, casello, cliente',buttons:[{l:'Nuova fattura carburante',fn:movNuovaFattura},{l:'Assegna i centri di costo mancanti',fn:movCdcCompleta}],
-    sub:'Importa gli estratti conto (CSV o Excel) dei fornitori: targa, dipendente e cliente vengono attribuiti in automatico e le anomalie evidenziate.',
+  else if(tab==='m')genericList('mov',{title,tabsHtml:tabs,newLabel:'Nuovo movimento',searchPh:'Numero carta o Telepass, targa, casello, cliente',buttons:[{l:'Importa estratto carte…',primary:true,fn:()=>movImportaEstratto()},{l:'Nuova fattura carburante',fn:movNuovaFattura},{l:'Assegna i centri di costo mancanti',fn:movCdcCompleta}],
+    sub:'Importa gli estratti conto dei fornitori (Eni, Eurowag carburante e pedaggi si riconoscono da soli; altri CSV o Excel con «Importa»): targa, dipendente e cliente vengono attribuiti in automatico e le anomalie evidenziate.',
     search:['targa','luogo','uscita','cliente','prodotto','codice',movCarta,r=>movCdc(r)],sort:(a,b)=>(a.data+(a.ora||''))<(b.data+(b.ora||''))?1:-1,
     filters:[{k:'tipo',label:'Tipo',opts:()=>MODS.mov.fmap.tipo.opts},
       {k:'__mese',label:'Mese',opts:()=>[...new Set(S.mov.map(m=>(m.data||'').slice(0,7)).filter(Boolean))].sort().reverse(),all:'Tutti',test:(r,v)=>r.data.startsWith(v)},
@@ -21619,6 +21619,279 @@ try{
   const fi=$('#fileinfo');
   if(fi)new MutationObserver(()=>{if(barraLeggera())menuPiede();}).observe(fi,{childList:true,subtree:true,characterData:true});
 }catch(e){}
+
+
+/* =====================================================================
+   IMPORTAZIONE DEGLI ESTRATTI DELLE CARTE: ENI, EUROWAG CARBURANTE, EUROWAG PEDAGGI (2026.10.60)
+   Un solo pulsante nei Movimenti: il tipo di file si riconosce dalle intestazioni
+   (Eni: «N° CARTA / TIPO TRANSAZIONE»; Eurowag: «Servizio / Data e ora / ID OBU», dove
+   FUEL è carburante e TOLL pedaggio). Carte e dispositivi mancanti si creano da soli,
+   i doppioni si riconoscono con un riferimento univoco per riga, quindi lo stesso
+   estratto si può ricaricare senza paura.
+   ===================================================================== */
+{
+  const g=MODS.mov.groups[0].f;
+  if(!g.some(f=>f.k==='rifEsterno')){g.push(fd('rifEsterno','Riferimento estratto','text',{hidden:true}));ammCampi(MODS.mov);}
+}
+const ESTR_NORM=s=>String(s==null?'':s).toLowerCase().replace(/[^a-z0-9àèéìòù]/g,'');
+function estrNum(v){
+  if(typeof v==='number')return v;
+  let s=String(v==null?'':v).trim().replace(/\s|€/g,'');if(!s)return null;
+  if(s.includes(',')&&s.includes('.'))s=s.replace(/\./g,'').replace(',','.');else if(s.includes(','))s=s.replace(',','.');
+  const n=parseFloat(s);return isNaN(n)?null:n;
+}
+const _z=n=>String(n).padStart(2,'0');
+function estrData(v){
+  if(v instanceof Date&&!isNaN(v))return {d:`${v.getUTCFullYear()}-${_z(v.getUTCMonth()+1)}-${_z(v.getUTCDate())}`,t:`${_z(v.getUTCHours())}:${_z(v.getUTCMinutes())}`,s:`${_z(v.getUTCHours())}:${_z(v.getUTCMinutes())}:${_z(v.getUTCSeconds())}`};
+  const s=String(v==null?'':v).trim();let m;
+  if((m=s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/)))return {d:`${m[3]}-${_z(m[2])}-${_z(m[1])}`,t:m[4]?`${_z(m[4])}:${m[5]}`:'',s:m[4]?`${_z(m[4])}:${m[5]}:${m[6]||'00'}`:''};
+  if((m=s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/)))return {d:`${m[1]}-${m[2]}-${m[3]}`,t:m[4]?`${_z(m[4])}:${m[5]}`:'',s:m[4]?`${_z(m[4])}:${m[5]}:${m[6]||'00'}`:''};
+  return null;
+}
+/* legge qualsiasi estratto in righe: xlsx, xls in formato XML (quello del sito Eni), tabella HTML, CSV */
+async function estrLeggi(file){
+  const buf=await file.arrayBuffer();const u8=new Uint8Array(buf);
+  if(u8[0]===0x50&&u8[1]===0x4B){
+    const wb=new ExcelJS.Workbook();await wb.xlsx.load(buf);
+    const out=[];wb.worksheets.forEach(ws=>{const r=sheetToRows(ws);if(r.length)out.push(r);});
+    if(!out.length)throw new Error('il file non contiene dati');
+    return out.find(r=>estrRiconosci(r))||out[0];
+  }
+  if(u8[0]===0xD0&&u8[1]===0xCF)throw new Error('è un Excel 97-2003 binario: aprilo con Excel e salvalo come .xlsx, poi riprova');
+  let t=new TextDecoder('utf-8').decode(u8);if(t.charCodeAt(0)===0xFEFF)t=t.slice(1);
+  if(/urn:schemas-microsoft-com:office:spreadsheet/.test(t.slice(0,2000))||/<Workbook[\s>]/.test(t.slice(0,2000))){
+    const doc=new DOMParser().parseFromString(t,'text/xml');
+    const sheets=[...doc.getElementsByTagName('Worksheet')];const out=[];
+    for(const w of sheets){
+      const rows=[];
+      for(const r of w.getElementsByTagName('Row')){
+        const a=[];
+        for(const c of r.getElementsByTagName('Cell')){
+          const ix=c.getAttribute('ss:Index')||c.getAttribute('Index');if(ix)while(a.length<(+ix)-1)a.push('');
+          const d=c.getElementsByTagName('Data')[0];a.push(d&&d.textContent!=null?d.textContent:'');
+        }
+        if(a.some(x=>String(x).trim()!==''))rows.push(a);
+      }
+      if(rows.length)out.push(rows);
+    }
+    if(!out.length)throw new Error('il file non contiene dati');
+    return out.find(r=>estrRiconosci(r))||out[0];
+  }
+  if(/<table[\s>]/i.test(t.slice(0,5000))){
+    const doc=new DOMParser().parseFromString(t,'text/html');const rows=[];
+    for(const r of doc.querySelectorAll('tr')){const a=[...r.children].map(c=>c.textContent.trim());if(a.some(x=>x!==''))rows.push(a);}
+    return rows;
+  }
+  return parseDelimited(t);
+}
+/* di che estratto si tratta? */
+function estrRiconosci(rows){
+  for(let i=0;i<Math.min(rows.length,8);i++){
+    const h=rows[i].map(ESTR_NORM);
+    if(h.includes('ncarta')&&h.includes('tipotransazione')&&h.includes('importo'))return {kind:'eni',hi:i,h};
+    if(h.includes('servizio')&&h.includes('dataeora')&&h.includes('targa')&&(h.includes('importolordo')||h.includes('importonetto')))return {kind:'eurowag',hi:i,h};
+  }
+  return null;
+}
+const ESTR_PRODOTTO=p=>{
+  const s=String(p||'').toUpperCase();
+  if(/ADBLUE/.test(s))return 'AdBlue';
+  if(/BENZ|BA ?95|SUPER|UNLEADED|GASOLINE/.test(s))return 'Benzina';
+  if(/DIESEL|GASOL|GPL|METAN/.test(s))return /GPL/.test(s)?'GPL':/METAN/.test(s)?'Metano':'Gasolio';
+  return String(p||'').replace(/^\d+\s+/,'').trim();
+};
+/* trasforma le righe in movimenti candidati */
+function estrAnalizza(rows,rec,opz){
+  const H=rec.h;const col=n=>H.indexOf(ESTR_NORM(n));
+  const out=[],saltate=[];const ivaA=(+S.par.iva||0);
+  const get=(r,i)=>i<0?'':(r[i]==null?'':r[i]);
+  if(rec.kind==='eni'){
+    const c={carta:col('N° CARTA'),data:col('DATA'),tipo:col('TIPO TRANSAZIONE'),imp:col('IMPORTO'),stato:col('STATO AUTORIZZATIVO'),loc:col('LOCALITÀ'),targa:col('TARGA'),
+      neg:col('MOTIVO NEGAZIONE'),scon:col('N° SCONTRINO/N° VOUCHER'),aut:col('NUMERO AUTORIZZAZIONE'),km:col('CHILOMETRAGGIO'),imp2:col('CODICE IMPIANTO')};
+    const prod=[];for(let n=1;n<=15;n++){const i=col('DESCRIZIONE PRODOTTO '+n);if(i>=0)prod.push([i,i+1,i+2]);}
+    const rev=[];
+    for(let k=rec.hi+1;k<rows.length;k++){
+      const r=rows[k];const carta=String(get(r,c.carta)).trim();if(!carta)continue;
+      const tipoT=String(get(r,c.tipo)).trim(),stato=String(get(r,c.stato)).trim();
+      const dt=estrData(get(r,c.data));const imp=estrNum(get(r,c.imp));
+      const base={riga:k+1,carta,targa:normTarga(get(r,c.targa)),luogo:String(get(r,c.loc)).trim(),aut:String(get(r,c.aut)).trim(),scon:String(get(r,c.scon)).trim()};
+      if(!dt||imp==null){saltate.push({...base,m:'data o importo non leggibili'});continue;}
+      if(stato&&!/approvat/i.test(stato)){saltate.push({...base,data:dt.d,importo:imp,m:'operazione '+stato.toLowerCase()+(get(r,c.neg)?' ('+String(get(r,c.neg)).trim().toLowerCase()+')':'')});continue;}
+      if(/authorization|reservation/i.test(tipoT)&&!/advice|sale|reversal/i.test(tipoT)){saltate.push({...base,data:dt.d,importo:imp,m:'preautorizzazione: conta l’importo effettivo dell’operazione successiva'});continue;}
+      let litri=0,nomi=[];
+      for(const [d,,q] of prod){const nome=String(get(r,d)).trim();if(!nome)continue;const qt=estrNum(get(r,q))||0;const pn=ESTR_PRODOTTO(nome);if(!nomi.includes(pn))nomi.push(pn);if(pn!=='AdBlue')litri+=qt;}
+      const m={...base,key:`ENI|${carta}|${dt.d}T${dt.s}|${base.scon}|${base.aut}|${imp}`,data:dt.d,ora:dt.t,tipo:'Rifornimento',importo:r2(imp/(1+ivaA)),
+        iva:0,litri:litri>0?r2(litri):'',prodotto:nomi.join(' + '),km:estrNum(get(r,c.km))||'',
+        dispNum:carta,dispTipo:'Carta carburante',forn:'eni',lordo:r2(imp),note:`Importo senza IVA (estratto Eni: ${numF.format(imp)} € IVA inclusa)`};
+      if(/reversal/i.test(tipoT)||imp<0){m.storno=true;rev.push(m);}
+      out.push(m);
+    }
+    for(const s of rev){
+      const o=out.find(x=>!x.storno&&!x.annullato&&x.carta===s.carta&&x.aut&&x.aut===s.aut&&Math.abs(x.importo+s.importo)<0.02);
+      if(o){o.annullato=s.annullato=true;saltate.push({...s,m:'storno: annulla l’operazione n. '+(o.scon||o.aut)+' dello stesso importo (si saltano entrambe)'});
+        saltate.push({...o,m:'annullata da uno storno'});}
+      else s.note='Storno di un’operazione non presente in questo file';
+    }
+    return {righe:out.filter(x=>!x.annullato),saltate};
+  }
+  /* Eurowag: FUEL = carburante, TOLL = pedaggio (ID OBU), altri servizi come «Altro» */
+  const c={serv:col('Servizio'),data:col('Data e ora'),targa:col('Targa'),carta:col('Carta'),art:col('Articolo'),net:col('Importo netto'),lor:col('Importo lordo'),
+    qta:col('Quantità'),um:col('Unità di quantità'),pos:col('Posizione'),obu:col('ID OBU'),paese:col('Paese')};
+  const vistiChiave=new Map();
+  for(let k=rec.hi+1;k<rows.length;k++){
+    const r=rows[k];if(!r.some(x=>String(x).trim()!==''))continue;
+    const serv=String(get(r,c.serv)).trim().toUpperCase();const dt=estrData(get(r,c.data));
+    let net=estrNum(get(r,c.net)),lor=estrNum(get(r,c.lor));if(net==null)net=lor;if(lor==null)lor=net;
+    const base={riga:k+1,targa:normTarga(get(r,c.targa)),luogo:String(get(r,c.pos)).trim()};
+    if(!dt||lor==null){saltate.push({...base,m:'data o importo non leggibili'});continue;}
+    const toll=serv==='TOLL',fuel=serv==='FUEL';
+    const carta=String(get(r,c.carta)).trim(),obu=String(get(r,c.obu)).trim();
+    const dispNum=toll?(obu||carta):(carta||obu);
+    if(!dispNum){saltate.push({...base,data:dt.d,importo:lor,m:'né carta né ID OBU'});continue;}
+    const lit=fuel&&/ltr|^l$|lit/i.test(String(get(r,c.um)))?estrNum(get(r,c.qta)):null;
+    const m={...base,key:`EW|${serv}|${dispNum}|${dt.d}T${dt.s}|${net}`,data:dt.d,ora:dt.t,tipo:toll?'Pedaggio':fuel?'Rifornimento':'Altro',importo:r2(net),iva:0,
+      litri:lit!=null?r2(lit):'',prodotto:fuel?ESTR_PRODOTTO(get(r,c.art)):(toll?'':String(get(r,c.art)||serv)),km:'',dispNum,
+      dispTipo:toll?'Altro dispositivo pedaggi':'Carta carburante',forn:'eurowag',serv,
+      note:Math.abs(lor-net)>=0.005?`Importo senza IVA (estratto: ${numF.format(lor)} € lordo)`:''};
+    const n=(vistiChiave.get(m.key)||0)+1;vistiChiave.set(m.key,n);if(n>1)m.key+='#'+n;
+    out.push(m);
+  }
+  return {righe:out,saltate};
+}
+const estrGruppo=m=>m.forn==='eni'?'eni':(m.serv==='TOLL'?'ewt':'ewf');
+const ESTR_GRUPPI={eni:'Carte Eni',ewf:'Carte Eurowag carburante',ewt:'Dispositivi Eurowag pedaggi (OBU)'};
+const estrFornitore=k=>{const re=k==='eni'?/\beni\b/i:/eurowag/i;const s=S.soc.find(x=>re.test(x.ragione||''));return s?s.ragione:'';};
+function estrDispTrova(num){
+  const n=normTarga(num);if(!n)return null;
+  let d=S.disp.find(x=>normTarga(x.numero)===n);if(d)return d;
+  if(n.length>=10)d=S.disp.find(x=>{const e=normTarga(x.numero);return e.length>=10&&(e.endsWith(n)||n.endsWith(e));});
+  return d||null;
+}
+const estrChiaviEsistenti=()=>{
+  const k=new Set(),soft=new Set();
+  for(const m of S.mov){if(m.rifEsterno)k.add(m.rifEsterno);soft.add([m.dispositivo,m.data,m.ora||'',r2(+m.importo||0)].join('|'));}
+  return {k,soft};
+};
+function movImportaEstratto(){
+  if(soloLettura()||!puoScrivere('mov'))return toast('Il tuo ruolo non può importare movimenti.',true);
+  const st={files:[],opz:{creaDisp:true},cdc:{}};
+  const sc=document.createElement('div');sc.className='scrim';
+  const d=document.createElement('aside');d.className='drawer wide';d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');
+  d.innerHTML=`<header><h2>Importa estratto carte</h2><button class="btn ghost" data-x>Chiudi</button></header>
+  <div class="body">
+    <fieldset><legend>1. Scegli i file</legend>
+      <div class="drop" data-drop>
+        <p style="margin:0 0 10px"><b>Trascina qui gli estratti</b> (anche più file insieme), oppure</p>
+        <button class="btn primary" data-file>Scegli i file</button>
+        <p class="muted" style="margin:10px 0 0">Vanno bene gli estratti <b>Eni</b> (.xls o .xlsx dal sito clienti), <b>Eurowag carburante</b> e <b>Eurowag pedaggi</b> (.xlsx): il tipo si riconosce da solo dalle intestazioni.</p>
+      </div>
+    </fieldset>
+    <div data-esito class="hidden">
+      <fieldset><legend>2. Controlla</legend>
+        <p class="muted" style="margin:0 0 8px">Tutti gli importi si caricano <b>senza IVA</b>, anche quando l’estratto la riporta (Eni: scorporata dall’importo pagato).</p>
+        <label class="check"><input type="checkbox" data-o="creaDisp" checked> Crea le carte e i dispositivi che non sono ancora censiti</label>
+        <div data-cdcbox></div>
+        <div data-sommario style="margin-top:12px"></div>
+      </fieldset>
+    </div>
+  </div>
+  <footer><button class="btn" data-x>Annulla</button><button class="btn primary" data-go disabled>Importa</button></footer>`;
+  document.body.append(sc,d);
+  const q=s=>d.querySelector(s);
+  const close=()=>{sc.remove();d.remove();document.removeEventListener('keydown',kd);};
+  const kd=e=>{if(e.key==='Escape')close();};document.addEventListener('keydown',kd);
+  sc.onclick=close;d.querySelectorAll('[data-x]').forEach(b=>b.onclick=close);
+  const drop=q('[data-drop]');
+  drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over');});
+  drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+  drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');leggi([...e.dataTransfer.files]);});
+  q('[data-file]').onclick=()=>{const i=document.createElement('input');i.type='file';i.multiple=true;i.accept='.xls,.xlsx,.csv,.txt';i.onchange=()=>leggi([...i.files]);i.click();};
+  d.querySelectorAll('[data-o]').forEach(c=>c.onchange=()=>{st.opz[c.dataset.o]=c.checked;analizza();});
+  async function leggi(files){
+    if(!files.length)return;busy(true,'Lettura dei file');
+    for(const f of files){
+      try{const rows=await estrLeggi(f);const rec=estrRiconosci(rows);
+        st.files=st.files.filter(x=>x.nome!==f.name);
+        st.files.push({nome:f.name,rows,rec,err:rec?'':'non riconosco il tipo di estratto: mi aspetto le colonne di Eni («N° CARTA», «TIPO TRANSAZIONE») o di Eurowag («Servizio», «Data e ora», «Targa»)'});
+      }catch(e){st.files=st.files.filter(x=>x.nome!==f.name);st.files.push({nome:f.name,rows:[],rec:null,err:e.message});}
+    }
+    busy(false);analizza();
+  }
+  function analizza(){
+    q('[data-esito]').classList.remove('hidden');
+    const ex=estrChiaviEsistenti();const nuoviKey=new Set();const devNuovi=new Map();
+    const tutto=[];
+    for(const f of st.files){
+      f.risultato=null;if(!f.rec)continue;
+      const a=estrAnalizza(f.rows,f.rec,st.opz);f.risultato=a;
+      for(const m of a.righe){
+        const dsp=estrDispTrova(m.dispNum);m.disp=dsp;
+        m.dup=ex.k.has(m.key)||nuoviKey.has(m.key)||(dsp&&ex.soft.has([dsp.codice,m.data,m.ora||'',m.importo].join('|')));
+        if(!m.dup)nuoviKey.add(m.key);
+        if(!dsp){const k=m.dispTipo+'|'+m.dispNum;const v=devNuovi.get(k)||{tipo:m.dispTipo,num:m.dispNum,forn:m.forn,targhe:new Set(),n:0};if(m.targa)v.targhe.add(m.targa);v.n++;devNuovi.set(k,v);}
+        tutto.push(m);
+      }
+    }
+    st.tutto=tutto;st.devNuovi=devNuovi;
+    const daImp=tutto.filter(m=>!m.dup&&(m.disp||st.opz.creaDisp));
+    const tg=m=>m.targa||(m.disp&&m.disp.targa)||'';
+    const senzaTarga=daImp.filter(m=>!tg(m)),fuori=daImp.filter(m=>tg(m)&&!mezzoBy(tg(m)));
+    const sommaT=daImp.reduce((a,m)=>a+m.importo,0);
+    const tabF=st.files.map(f=>{
+      if(f.err)return `<tr><td>${esc(f.nome)}</td><td colspan="5"><span class="late">${esc(f.err)}</span></td></tr>`;
+      const a=f.risultato,r=a.righe;const dup=r.filter(m=>m.dup).length;
+      const tipo=f.rec.kind==='eni'?'Eni – carta carburante':(()=>{const n=r.filter(m=>m.serv==='FUEL').length,t=r.filter(m=>m.serv==='TOLL').length;
+        return 'Eurowag – '+(n&&t?'carburante e pedaggi':t?'pedaggi (OBU)':'carburante');})();
+      const dd=r.map(m=>m.data).sort();
+      return `<tr><td>${esc(f.nome)}</td><td><b>${esc(tipo)}</b></td><td class="num">${r.length+a.saltate.length}</td><td class="num">${r.length-dup}</td><td class="num">${dup}</td><td class="num">${a.saltate.length}</td><td>${dd.length?fmtD(dd[0])+' – '+fmtD(dd[dd.length-1]):''}</td></tr>`;}).join('');
+    const salt=st.files.flatMap(f=>f.risultato?f.risultato.saltate.map(s=>({...s,f:f.nome})):[]);
+    q('[data-sommario]').innerHTML=`
+      <div class="tablewrap"><table class="grid mini"><thead><tr><th>File</th><th>Riconosciuto come</th><th class="num">Righe</th><th class="num">Da importare</th><th class="num">Già presenti</th><th class="num">Escluse</th><th>Periodo</th></tr></thead><tbody>${tabF}</tbody></table></div>
+      <div class="counts" style="margin:12px 0"><b>${daImp.length}</b> movimenti da importare per <b>${eur(r2(sommaT))}</b> senza IVA${st.devNuovi.size?` · <b>${st.devNuovi.size}</b> ${st.opz.creaDisp?'carte/dispositivi da creare':'carte/dispositivi non censiti (movimenti non importati)'}`:''}</div>
+      ${senzaTarga.length?`<p class="late" style="margin:6px 0">${senzaTarga.length} movimenti senza targa: si importano comunque (il centro di costo viene dalla carta); senza targa non c’è però l’attribuzione automatica del cliente per il riaddebito.</p>`:''}
+      ${fuori.length?`<p class="late" style="margin:6px 0">${fuori.length} movimenti con targa non in anagrafica (${[...new Set(fuori.map(m=>tg(m)))].slice(0,8).join(', ')}${new Set(fuori.map(m=>tg(m))).size>8?'…':''}): si importano e compaiono nei controlli.</p>`:''}
+      ${salt.length?`<details style="margin:8px 0"><summary style="cursor:pointer">${salt.length} righe escluse dall’importazione — <b>vedi perché</b></summary><div class="tablewrap" style="max-height:200px;overflow:auto"><table class="grid mini"><tbody>${salt.slice(0,200).map(s=>`<tr><td>${s.data?fmtD(s.data):''}</td><td>${s.targa?plate(s.targa):''}</td><td class="num">${s.importo!=null?eur(s.importo):''}</td><td>${esc(s.m)}</td></tr>`).join('')}</tbody></table></div></details>`:''}
+      ${st.devNuovi.size?`<details style="margin:8px 0"><summary style="cursor:pointer">Carte e dispositivi non ancora censiti — <b>vedi elenco</b></summary><div class="tablewrap" style="max-height:200px;overflow:auto"><table class="grid mini"><thead><tr><th>Tipo</th><th>Numero</th><th class="num">Movimenti</th></tr></thead><tbody>${[...st.devNuovi.values()].slice(0,300).map(v=>`<tr><td>${esc(v.tipo)}</td><td>${esc(v.num)}</td><td class="num">${v.n}</td></tr>`).join('')}</tbody></table></div></details>`:''}
+      <div class="tablewrap" style="max-height:240px;overflow:auto"><table class="grid mini"><thead><tr><th>Data</th><th>Carta / OBU</th><th>Targa</th><th>Movimento</th><th class="num">Importo</th><th>Esito</th></tr></thead><tbody>${tutto.slice(0,60).map(m=>`<tr><td>${fmtD(m.data)} ${esc(m.ora||'')}</td><td>${esc(m.dispNum)}</td><td>${m.targa?plate(m.targa):'–'}</td><td>${esc(m.tipo)}${m.litri!==''?' · '+numF.format(m.litri)+' l '+esc(m.prodotto||''):''}</td><td class="num">${eur(m.importo)}</td><td>${m.dup?'<span class="muted">già presente</span>':(!m.disp&&!st.opz.creaDisp)?'<span class="late">carta non censita</span>':'nuovo'}</td></tr>`).join('')}</tbody></table></div>
+      ${tutto.length>60?`<p class="muted" style="font-size:12.5px">Prime 60 righe di ${tutto.length}.</p>`:''}`;
+    const gr={};for(const v of st.devNuovi.values()){const k=v.forn==='eni'?'eni':(/pedaggi/i.test(v.tipo)?'ewt':'ewf');gr[k]=(gr[k]||0)+1;}
+    const box=q('[data-cdcbox]');
+    if(st.opz.creaDisp&&Object.keys(gr).length){
+      box.innerHTML=`<p class="muted" style="margin:10px 0 6px">I costi vanno al <b>centro di costo della carta</b>, non a quello della targa. Scegli a quale centro appartengono le carte nuove (si cambia poi dalla scheda carta, o a gruppi da «Dispositivi e carte»).</p>`+
+        Object.entries(gr).map(([k,n])=>`<div class="field" style="max-width:520px;margin-bottom:8px"><label>${ESTR_GRUPPI[k]} (${n} da creare)</label>${cdcSelectHtml('estrCdc_'+k).replace('Nessun centro di costo (rimuovi)','Lo assegno dopo')}</div>`).join('');
+      for(const k of Object.keys(gr)){const sel=box.querySelector('#estrCdc_'+k);sel.value=st.cdc[k]||'';sel.onchange=()=>{st.cdc[k]=sel.value;};}
+    }else box.innerHTML='';
+    const sCdc=new Map();for(const m of daImp)if(m.disp&&!m.disp.centroCosto)sCdc.set(m.disp.codice,1);
+    if(sCdc.size)box.insertAdjacentHTML('beforeend',`<p class="late" style="margin:8px 0">${sCdc.size} carte già censite non hanno un centro di costo: i loro movimenti si attribuiscono a quello della targa finché non lo assegni alla carta.</p>`);
+    q('[data-go]').disabled=!daImp.length;q('[data-go]').textContent=daImp.length?`Importa ${daImp.length} movimenti`:'Niente da importare';
+  }
+  q('[data-go]').onclick=()=>{
+    const ex=estrChiaviEsistenti();
+    try{
+      let creati=0,disp=0;const mappa=new Map();
+      for(const m of st.tutto){
+        if(m.dup)continue;
+        let dsp=m.disp;
+        if(!dsp){
+          if(!st.opz.creaDisp)continue;
+          const k=m.dispTipo+'|'+m.dispNum;dsp=mappa.get(k);
+          if(!dsp){
+                        dsp={id:uid(),codice:nextCode(MODS.disp),tipo:m.dispTipo,fornitore:estrFornitore(m.forn),numero:m.dispNum,stato:'Attivo',targa:'',centroCosto:st.cdc[estrGruppo(m)]||'',
+              note:'Creato dall’importazione dell’estratto del '+fmtD(todayISO())};
+            for(const f of MODS.disp.fields)if(dsp[f.k]===undefined)dsp[f.k]=f.def??'';
+            S.disp.push(dsp);mappa.set(k,dsp);disp++;
+          }
+        }
+        const rec={id:uid()};for(const f of MODS.mov.fields)rec[f.k]=f.def??'';
+        Object.assign(rec,{codice:nextCode(MODS.mov,m.data),dispositivo:dsp.codice,data:m.data,ora:m.ora||'',tipo:m.tipo,importo:m.importo,iva:m.iva,
+          litri:m.litri,prodotto:m.prodotto||'',km:m.km||'',luogo:m.luogo||'',targa:m.targa||'',rifEsterno:m.key,note:m.note||''});
+        S.mov.push(rec);MODS.mov.afterSave(rec,true);creati++;
+      }
+      markDirty();close();render();
+      toast(`${creati} movimenti importati${disp?`, ${disp} carte/dispositivi creati`:''}.`);
+    }catch(e){toast('Importazione non riuscita: '+e.message,true);}
+  };
+}
 
 
 (async()=>{try{await msAvvio();}catch(e){console.warn('accesso',e);}render();})();
