@@ -1279,7 +1279,7 @@ function nextQuadro(inizio){
 const mezzoBy=t=>S.mezzi.find(m=>m.targa===t);
 function rentalAt(targa,from,to,exceptId){return S.rows.find(r=>r.id!==exceptId&&r.targa===targa&&r.inizio&&r.fine&&from<=r.fine&&to>=r.inizio);}
 // mezzo in uso interno: utilizzatore = società titolare (es. Fast Rent) oppure assegnato a un dipendente
-const APP_VERSION='2026.10.61';
+const APP_VERSION='2026.10.62';
 function normSoc(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ')
   .replace(/\b(s ?r ?l ?s?|s ?p ?a|s ?a ?s|s ?n ?c|s ?a ?p ?a|srls|spa|sas|snc|unipersonale|societa|soc)\b/g,' ').replace(/\s+/g,' ').trim();}
 function titolariNorm(){return (S.soc||[]).filter(x=>x.titolare==='Sì').map(x=>normSoc(x.ragione)).filter(Boolean);}
@@ -5931,8 +5931,8 @@ function renderMan(){
   const u=ui('manTab');const tab=u.tab||'pr';
   const tabs=`<div class="subtabs"><button class="${tab==='pr'?'on':''}" data-sub="manTab:pr">Pratiche</button><button class="${tab==='fe'?'on':''}" data-sub="manTab:fe">Fermi tecnici e contestazioni</button></div>`;
   if(tab==='pr')genericList('man',{sub:'Apertura, avanzamento in pipeline e chiusura degli interventi, con calcolo dei giorni e dei costi di fermo.',tabsHtml:tabs,kanban:true,card:manCard,
-    newLabel:'Apri manutenzione',searchPh:'Codice, targa, pratica, officina',search:['codice','targa','numeroPratica','officina','fornitoreContratto','descrizione'],
-    filters:[{k:'stato',label:'Fase',opts:()=>MODS.man.stages,all:'Tutte'},{k:'tipo',label:'Tipo',opts:()=>MODS.man.fmap.tipo.opts},
+    newLabel:'Apri manutenzione',buttons:arcButtons('man',()=>renderMan()),rowFilter:arcRow('man'),searchPh:'Codice, targa, pratica, officina',search:['codice','targa','numeroPratica','officina','fornitoreContratto','descrizione'],
+    filters:[arcFilter(),{k:'stato',label:'Fase',opts:()=>MODS.man.stages,all:'Tutte'},{k:'tipo',label:'Tipo',opts:()=>MODS.man.fmap.tipo.opts},
       {k:'fornitoreContratto',label:'Leasing / noleggio',opts:()=>[...new Set(S.man.map(m=>m.fornitoreContratto).filter(Boolean))].sort()},
       {k:'__ap',label:'Situazione',opts:()=>['Aperte','Chiuse'],all:'Tutte',test:(r,v)=>v==='Aperte'?!['Chiusa','Annullata'].includes(r.stato):['Chiusa','Annullata'].includes(r.stato)}],
     ledger:l=>{const ap=l.filter(r=>!['Chiusa','Annullata'].includes(r.stato));const fs=l.map(fermoCalc).filter(Boolean);
@@ -5946,9 +5946,9 @@ function renderMan(){
       {l:'Fornitore e officina',v:r=>`${esc(r.fornitoreContratto||'')}<span class="sub">${esc(r.officina||'')}</span>`},
       {l:'Date',v:r=>`${fmtD(r.dataSegnalazione)}<span class="sub">${r.dataIngresso?'in officina '+fmtD(r.dataIngresso):''}${r.dataUscita?' → '+fmtD(r.dataUscita):''}</span>`},
       {l:'Fermo',cls:'num',v:r=>{const f=fermoCalc(r);return f?`${f.giorni} gg<span class="sub ${f.contestabili?'late':''}">${f.contestabili?eur(f.totale):''}</span>`:'–';}},
-      {l:'Fase',v:r=>pillS(r.stato,['Chiusa'].includes(r.stato)?'end':r.stato==='Annullata'?'end':'rent')},
+      {l:'Fase',v:r=>pillS(r.stato,['Chiusa'].includes(r.stato)?'end':r.stato==='Annullata'?'end':'rent')+arcTag(r)},
     ],
-    rowActions:[{l:'Ticket',fn:r=>tktDa('Manutenzione',r)},{l:'Mail al proprietario',fn:r=>avSoloMail('man',r)},{l:'Storico fasi',fn:r=>avStoricoDlg('man',r)},{l:'Avanza',show:r=>!['Chiusa','Annullata'].includes(r.stato),fn:r=>{const s=MODS.man.stages;if(MODS.man.avanza){MODS.man.avanza(r,avProssimo('man',r)).then(ok=>{if(ok){renderMan();renderSide();}});return;}const i=s.indexOf(r.stato);const nx=s[Math.min(i+1,s.length-2)];const prev=r.stato;r.stato=nx;MODS.man.onStage(r,nx,prev);markDirty();renderMan();renderSide();toast(`${r.codice}: ${prev} → ${nx}`);}}],
+    rowActions:[...arcRowActions('man',()=>renderMan()),{l:'Ticket',fn:r=>tktDa('Manutenzione',r)},{l:'Mail al proprietario',fn:r=>avSoloMail('man',r)},{l:'Storico fasi',fn:r=>avStoricoDlg('man',r)},{l:'Avanza',show:r=>!['Chiusa','Annullata'].includes(r.stato),fn:r=>{const s=MODS.man.stages;if(MODS.man.avanza){MODS.man.avanza(r,avProssimo('man',r)).then(ok=>{if(ok){renderMan();renderSide();}});return;}const i=s.indexOf(r.stato);const nx=s[Math.min(i+1,s.length-2)];const prev=r.stato;r.stato=nx;MODS.man.onStage(r,nx,prev);markDirty();renderMan();renderSide();toast(`${r.codice}: ${prev} → ${nx}`);}}],
   });
   else renderFermi(tabs);
   $('#main').querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{u.tab=b.dataset.st;renderMan();});
@@ -6056,8 +6056,8 @@ async function schedaSinistro(r){
 function renderSin(){
   genericList('sin',{sub:'Gestione completa dei sinistri: evento, controparte, pratica assicurativa, riparazione e riaddebiti.',kanban:true,
     card:r=>`<div class="kc-top"><b>${esc(r.codice)}</b>${pillS(r.responsabilita,r.responsabilita==='Torto'?'bad':'end')}</div>${plate(r.targa)}<div class="kc-t">${esc(r.tipo)}</div><div class="sub">${fmtD(r.data)} ${esc(r.cliente||REF.dip.label(r.conducente)||'')}</div>`,
-    newLabel:'Nuovo sinistro',searchPh:'Codice, targa, numero sinistro, controparte',search:['codice','targa','numeroSinistro','cpNome','cpTarga','luogo','cliente'],
-    filters:[{k:'stato',label:'Fase',opts:()=>MODS.sin.stages,all:'Tutte'},{k:'tipo',label:'Tipo',opts:()=>MODS.sin.fmap.tipo.opts},{k:'responsabilita',label:'Responsabilità',opts:()=>MODS.sin.fmap.responsabilita.opts,all:'Tutte'}],
+    newLabel:'Nuovo sinistro',buttons:arcButtons('sin',()=>{S.tab='sin';render();}),rowFilter:arcRow('sin'),searchPh:'Codice, targa, numero sinistro, controparte',search:['codice','targa','numeroSinistro','cpNome','cpTarga','luogo','cliente'],
+    filters:[arcFilter(),{k:'stato',label:'Fase',opts:()=>MODS.sin.stages,all:'Tutte'},{k:'tipo',label:'Tipo',opts:()=>MODS.sin.fmap.tipo.opts},{k:'responsabilita',label:'Responsabilità',opts:()=>MODS.sin.fmap.responsabilita.opts,all:'Tutte'}],
     ledger:l=>{const ap=l.filter(r=>!['Chiuso','Liquidato'].includes(r.stato));
       return `<div><b>${ap.length}</b><small>sinistri aperti</small></div><div><b>${l.filter(r=>!r.dataDenuncia&&r.data&&addDays(r.data,3)<todayISO()&&!['Chiuso'].includes(r.stato)).length}</b><small>denunce oltre i 3 giorni</small></div>
       <div><b>${eur(l.reduce((a,r)=>a+(+r.riparazione||+r.stima||0),0))}</b><small>danni stimati o riparati</small></div><div><b>${eur(l.filter(r=>r.riaddebitoA&&r.riaddebitoA!=='Nessuno'&&!r.proforma).reduce((a,r)=>a+(+r.importoRiaddebito||0),0))}</b><small>riaddebiti da fatturare</small></div>`;},
@@ -6066,8 +6066,8 @@ function renderSin(){
       {l:'Evento',v:r=>`${fmtD(r.data)} ${esc(r.ora||'')}<span class="sub">${esc(r.tipo)} – ${esc(r.luogo||'')}</span>`},
       {l:'Coinvolti',v:r=>`${esc(r.cliente||REF.dip.label(r.conducente)||r.conducenteEsterno||'')}<span class="sub">${esc(r.cpNome||'')}</span>`},
       {l:'Responsabilità',v:r=>esc(r.responsabilita)},{l:'Importi',cls:'num',v:r=>`${eur(r.riparazione||r.stima)}<span class="sub">${r.importoRiaddebito!==''?'riaddebito '+eur(r.importoRiaddebito):''}</span>`},
-      {l:'Fase',v:r=>pillS(r.stato,['Chiuso','Liquidato'].includes(r.stato)?'end':'rent')}],
-    rowActions:[{l:'Ticket',fn:r=>tktDa('Sinistro',r)},{l:'Avanza',show:r=>!['Chiuso','Contenzioso'].includes(r.stato),fn:r=>MODS.sin.avanza(r,avProssimo('sin',r)).then(ok=>{if(ok){S.tab='sin';render();renderSide();}})},{l:'Mail al proprietario',fn:r=>avSoloMail('sin',r)},{l:'Storico fasi',fn:r=>avStoricoDlg('sin',r)},{l:'Scheda Word',fn:schedaSinistro},
+      {l:'Fase',v:r=>pillS(r.stato,['Chiuso','Liquidato'].includes(r.stato)?'end':'rent')+arcTag(r)}],
+    rowActions:[...arcRowActions('sin',()=>{S.tab='sin';render();}),{l:'Ticket',fn:r=>tktDa('Sinistro',r)},{l:'Avanza',show:r=>!['Chiuso','Contenzioso'].includes(r.stato),fn:r=>MODS.sin.avanza(r,avProssimo('sin',r)).then(ok=>{if(ok){S.tab='sin';render();renderSide();}})},{l:'Mail al proprietario',fn:r=>avSoloMail('sin',r)},{l:'Storico fasi',fn:r=>avStoricoDlg('sin',r)},{l:'Scheda Word',fn:schedaSinistro},
       {l:'Apri riparazione',show:r=>!r.manutenzione,fn:r=>openRecord('man',null,{preset:{targa:r.targa,tipo:'Carrozzeria',sinistro:r.codice,dataSegnalazione:r.data,descrizione:`Riparazione danni sinistro ${r.codice}: ${r.dinamica||''}`.slice(0,300)},
         onSaved:m=>{r.manutenzione=m.codice;markDirty();S.tab='sin';render();}})}],
   });
@@ -21892,6 +21892,86 @@ function movImportaEstratto(){
     }catch(e){toast('Importazione non riuscita: '+e.message,true);}
   };
 }
+
+
+/* =====================================================================
+   ARCHIVIAZIONE DI MANUTENZIONI E SINISTRI CHIUSI (2026.10.62)
+   Una pratica chiusa si può archiviare: esce dall'elenco operativo (filtro «Archivio»)
+   ma resta nello storico del mezzo, nei costi, nei centri di costo, nei fermi tecnici e
+   nell'esportazione. Si può ripristinare, e si ripristina da sola se la pratica viene riaperta.
+   ===================================================================== */
+const ARC_CFG={
+  man:{chiuso:r=>['Chiusa','Annullata'].includes(r.stato),uno:'manutenzione',molti:'manutenzioni',chiusa:'chiusa',tab:'man'},
+  sin:{chiuso:r=>r.stato==='Chiuso',uno:'sinistro',molti:'sinistri',chiusa:'chiuso',tab:'sin'}
+};
+for(const k of Object.keys(ARC_CFG)){
+  const m=MODS[k];
+  if(!m.groups.some(g=>g.f.some(f=>f.k==='archiviato'))){
+    m.groups.push({t:'Archivio',f:[
+      fd('archiviato','Archiviata','bool',{def:'No',span:'s2',hint:'Solo le pratiche chiuse. Resta nello storico del mezzo e nei costi.'}),
+      fd('dataArchivio','Data archiviazione','date',{span:'s2'}),
+      fd('motivoArchivio','Nota di archiviazione','text',{span:'s2'})]});
+    ammCampi(m);
+  }
+  const prev=m.beforeSave;
+  m.beforeSave=x=>{if(prev)prev(x);if(ARCH(x)&&!ARC_CFG[k].chiuso(x)){x.archiviato='No';x.dataArchivio='';x.motivoArchivio='';}
+    else if(ARCH(x)&&!x.dataArchivio)x.dataArchivio=todayISO();};
+}
+const arcTag=r=>ARCH(r)?`<span class="sub">archiviat${r.stato==='Chiuso'?'o':'a'} il ${fmtD(r.dataArchivio)}</span>`:'';
+const arcFilter=()=>({k:'__arc',label:'Archivio',all:'Attive',opts:()=>['Archiviate','Tutte'],test:()=>true});
+const arcRow=k=>r=>{const v=(ui(k).f||{}).__arc;return v==='Tutte'||(v==='Archiviate'?ARCH(r):!ARCH(r));};
+function arcAvvisi(k,r){
+  const a=[];
+  if(k==='man'){
+    if(['Da contestare','Inviata al legale','Contestata al fornitore'].includes(r.contestazione))a.push('contestazione del fermo ancora aperta');
+    if(typeof manAddebito==='function'&&manAddebito(r)&&!r.proformaAddebito&&r.stato!=='Annullata')a.push('addebito al cliente non ancora in proforma');
+    const sc=r.sinistro&&S.sin.find(x=>x.codice===r.sinistro);if(sc&&!ARC_CFG.sin.chiuso(sc))a.push('sinistro '+sc.codice+' ancora aperto');
+  }else{
+    if(r.riaddebitoA&&r.riaddebitoA!=='Nessuno'&&+r.importoRiaddebito>0&&!r.proforma)a.push('riaddebito da fatturare');
+    const mn=r.manutenzione&&S.man.find(x=>x.codice===r.manutenzione);if(mn&&!ARC_CFG.man.chiuso(mn))a.push('riparazione '+mn.codice+' ancora aperta');
+  }
+  return a;
+}
+const arcCandidati=k=>S[MODS[k].store].filter(r=>!ARCH(r)&&ARC_CFG[k].chiuso(r)&&inScope(k,r));
+function arcApplica(k,list,data,nota){
+  for(const r of list){r.archiviato='Sì';r.dataArchivio=data;r.motivoArchivio=nota||'';}
+  markDirty();
+}
+function arcDialogo(k,cand,fine){
+  if(soloLettura()||!puoScrivere(k))return toast('Il tuo ruolo non può archiviare.',true);
+  const c=ARC_CFG[k];
+  if(!cand.length)return toast(`Nessun ${c.uno} ${c.chiusa} da archiviare.`,true);
+  const dati=cand.map(r=>({r,av:arcAvvisi(k,r)}));
+  const mm=document.createElement('div');mm.className='modal';
+  mm.innerHTML=`<div class="box" role="dialog" aria-modal="true" style="max-width:720px">
+    <h3>Archivia ${cand.length===1?'1 '+c.uno+' '+c.chiusa:cand.length+' '+c.molti+' '+(k==='man'?'chiuse':'chiusi')}</h3>
+    <div class="muted">Escono dall’elenco operativo ma restano nello storico del mezzo, nei costi, nei centri di costo e nell’esportazione. Le trovi con il filtro «Archivio» e le ripristini quando vuoi.</div>
+    <div class="grid2" style="display:grid;grid-template-columns:170px 1fr;gap:10px;margin:12px 0">
+      <div class="field"><label for="arcD">Data di archiviazione</label><input class="input" type="date" id="arcD" value="${todayISO()}"></div>
+      <div class="field"><label for="arcN">Nota (facoltativa)</label><input class="input" id="arcN" placeholder="Es. chiusa e fatturata, nessuna contestazione"></div></div>
+    <div class="checks" style="max-height:300px;overflow:auto">${dati.map((x,i)=>`<label class="check" style="align-items:flex-start"><input type="checkbox" data-i="${i}" ${x.av.length?'':'checked'}>
+      <span><b>${esc(x.r.codice)}</b> · ${esc(x.r.targa||'')} · ${esc(x.r.tipo||'')} <span class="muted">${fmtD(k==='man'?(x.r.dataUscita||x.r.dataSegnalazione):x.r.data)}</span>
+      ${x.av.length?`<br><span class="late">${esc(x.av.join(' · '))}</span>`:''}</span></label>`).join('')}</div>
+    ${dati.some(x=>x.av.length)?'<div class="muted" style="font-size:12.5px">Le pratiche con un avviso sono deselezionate: archiviale solo se non c’è più nulla da fare.</div>':''}
+    <div class="acts"><button class="btn" data-a="0">Annulla</button><button class="btn primary" data-a="1">Archivia i selezionati</button></div></div>`;
+  document.body.appendChild(mm);
+  mm.addEventListener('click',e=>{const a=e.target.closest('[data-a]');if(!a&&e.target!==mm)return;
+    if(a&&a.dataset.a==='1'){
+      const sel=[...mm.querySelectorAll('[data-i]:checked')].map(x=>dati[+x.dataset.i].r);
+      if(!sel.length){toast('Seleziona almeno una pratica.',true);return;}
+      arcApplica(k,sel,mm.querySelector('#arcD').value||todayISO(),mm.querySelector('#arcN').value.trim());
+      mm.remove();toast(`${sel.length} ${sel.length===1?c.uno+' archiviat'+(k==='man'?'a':'o'):c.molti+' archiviat'+(k==='man'?'e':'i')}. Restano nello storico del mezzo.`);fine&&fine();return;}
+    mm.remove();});
+}
+function arcRipristina(k,list,fine){
+  if(soloLettura()||!puoScrivere(k))return toast('Il tuo ruolo non può modificare questi dati.',true);
+  for(const r of list){r.archiviato='No';r.dataArchivio='';r.motivoArchivio='';}
+  markDirty();toast(`${list.length} ripristinat${list.length===1?(k==='man'?'a':'o'):(k==='man'?'e':'i')}: tornano nell’elenco operativo.`);fine&&fine();
+}
+const arcButtons=(k,fine)=>{const n=arcCandidati(k).length;return n?[{l:`Archivia ${k==='man'?'le chiuse':'i chiusi'} (${n})`,fn:()=>arcDialogo(k,arcCandidati(k),fine)}]:[];};
+const arcRowActions=(k,fine)=>[
+  {l:'Archivia',show:r=>!ARCH(r)&&ARC_CFG[k].chiuso(r)&&puoScrivere(k),fn:r=>arcDialogo(k,[r],fine)},
+  {l:'Ripristina',show:r=>ARCH(r)&&puoScrivere(k),fn:r=>arcRipristina(k,[r],fine)}];
 
 
 (async()=>{try{await msAvvio();}catch(e){console.warn('accesso',e);}render();})();
